@@ -40,7 +40,8 @@ Arch 用户本地构建（无需 root）：
 ```bash
 ./gradlew :app:packageArch
 # 产物名带当前版本，如 salt-shaker-0.2.6-1-x86_64.pkg.tar.zst
-sudo pacman -U app/build/compose/binaries/main/arch/salt-shaker-*-1-x86_64.pkg.tar.zst
+# 只装最新那一个：直接写通配符会把目录里遗留的旧版本包一起传给 pacman -U。
+sudo pacman -U "$(ls -t app/build/compose/binaries/main/arch/salt-shaker-*.pkg.tar.zst | head -n 1)"
 ```
 
 ## 配置与数据
