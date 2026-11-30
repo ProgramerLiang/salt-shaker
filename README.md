@@ -14,7 +14,7 @@
 |:--|:--|
 | 编译 | `./gradlew :app:compileKotlin` 通过 |
 | 测试 | `./gradlew :app:test` 135 项通过 |
-| 包 | Arch `.pkg.tar.zst`、Deb、tar.gz（CI 另出 Rpm/AppImage） |
+| 包 | Arch `.pkg.tar.zst`、Deb、Rpm、tar.gz、AppImage，五种均由本机构建（CI 不出包） |
 | 音频后端 | GStreamer（主）→ libmpv → Java Sound，设置页展示探测结果与安装命令 |
 | MPRIS | 名称注册与 PlayPause/Next 等方法实测通过 |
 | 托盘 | 本机 AWT 托盘不可用，设置页如实提示，不假装支持 |
