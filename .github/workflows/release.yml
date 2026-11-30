@@ -19,9 +19,13 @@ jobs:
       - name: Install packaging tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y fakeroot rpm zstd libarchive-tools
+          sudo apt-get install -y fakeroot rpm zstd libarchive-tools squashfs-tools curl file
       - name: Build all packages
         run: ./gradlew :app:packageDeb :app:packageRpm :app:packageAppImage :app:packageTarGz :app:packageArch --no-daemon
+      - name: Build AppImage
+        # `:app:packageAppImage` only writes the jpackage app-image; this packages it into a real
+        # .AppImage (type-2 runtime + mksquashfs) so the release assets below exist.
+        run: ./scripts/build-appimage.sh
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:

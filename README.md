@@ -14,7 +14,7 @@
 |:--|:--|
 | 编译 | `./gradlew :app:compileKotlin` 通过 |
 | 测试 | `./gradlew :app:test` 135 项通过 |
-| 包 | Arch `.pkg.tar.zst`、Deb、Rpm、tar.gz、AppImage，五种均由本机构建（CI 不出包） |
+| 包 | Arch `.pkg.tar.zst`、Deb、Rpm、tar.gz、AppImage，五种均可由本机构建；其中 AppImage 由 `scripts/build-appimage.sh` 封包（本机与 CI 都走这个脚本） |
 | 音频后端 | GStreamer（主）→ libmpv → Java Sound，设置页展示探测结果与安装命令 |
 | MPRIS | 名称注册与 PlayPause/Next 等方法实测通过 |
 | 托盘 | 本机 AWT 托盘不可用，设置页如实提示，不假装支持 |
@@ -33,7 +33,12 @@
 ./gradlew :app:packageArch            # Arch .pkg.tar.zst
 ./gradlew :app:packageDebFallback     # 无需 dpkg-deb 的 .deb
 ./gradlew :app:packageTarGz           # 便携 tar.gz
+./scripts/build-appimage.sh           # AppImage（packageAppImage 不产出 .AppImage 文件）
 ```
+
+`./gradlew :app:packageAppImage` 只写到 jpackage 的 app-image 目录，不产生 `.AppImage` 文件；
+真正的 AppImage 由 `scripts/build-appimage.sh` 用官方 type-2 runtime + `mksquashfs` 封包
+（需要 `squashfs-tools` 与 `curl`），CI 里也是同一条命令。
 
 Arch 用户本地构建（无需 root）：
 

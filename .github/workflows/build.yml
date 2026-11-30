@@ -22,9 +22,11 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Install Linux packaging tools
+        # squashfs-tools provides mksquashfs, which scripts/build-appimage.sh needs to pack the
+        # AppImage payload: `:app:packageAppImage` alone only produces a jpackage app-image.
         run: |
           sudo apt-get update
-          sudo apt-get install -y fakeroot rpm zstd libarchive-tools
+          sudo apt-get install -y fakeroot rpm zstd libarchive-tools squashfs-tools curl file
 
       - name: Compile
         run: ./gradlew :app:compileKotlin --no-daemon
@@ -42,6 +44,12 @@ jobs:
       - name: Build all Linux packages
         run: |
           ./gradlew :app:packageDeb :app:packageRpm :app:packageAppImage :app:packageTarGz :app:packageArch --no-daemon
+
+      - name: Build AppImage
+        # Compose maps TargetFormat.AppImage onto `jpackage --app-image`, so the Gradle step above
+        # leaves no .AppImage file behind. This wraps the app-image with the official type-2
+        # runtime plus mksquashfs, exactly like the local release recipe.
+        run: ./scripts/build-appimage.sh
 
       - name: Upload packages
         uses: actions/upload-artifact@v4
