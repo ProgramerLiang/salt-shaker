@@ -205,6 +205,57 @@ class LyricTranslationToneTest {
             }
         }
     }
+
+    @Test
+    fun `previous and next rows keep translation softer than original`() {
+        fun rowState(index: Int, currentLine: Int): Contrast.LyricRowState {
+            val active = index == currentLine
+            val distance = if (currentLine < 0) 2 else kotlin.math.abs(index - currentLine)
+            return when {
+                active -> Contrast.LyricRowState.Current
+                distance == 1 -> Contrast.LyricRowState.Near
+                else -> Contrast.LyricRowState.Far
+            }
+        }
+
+        val currentLine = 4
+        for (cover in covers) {
+            for (lightScheme in listOf(false, true)) {
+                val colors = Contrast.lyricColors(cover, lightScheme)
+                for (relative in -2..2) {
+                    val index = currentLine + relative
+                    val state = rowState(index, currentLine)
+                    val tone = Contrast.lyricTone(colors, state)
+                    val originalLuminance = tone.renderedLuminance(colors.background)
+                    val translationLuminance = tone.translationRenderedLuminance(colors.background)
+                    println(
+                        "LYRIC_ROW cover=$cover light=$lightScheme relative=$relative state=$state " +
+                            "origColor=${tone.original} origAlpha=${tone.originalAlpha} " +
+                            "transColor=${tone.translation} transAlpha=${tone.translationAlpha} " +
+                            "origL=${"%.4f".format(originalLuminance)} " +
+                            "transL=${"%.4f".format(translationLuminance)}"
+                    )
+                    assertTrue(
+                        tone.translationAlpha < tone.originalAlpha,
+                        "translation alpha >= original relative=$relative state=$state cover=$cover light=$lightScheme",
+                    )
+                    if (lightScheme) {
+                        assertTrue(
+                            translationLuminance > originalLuminance,
+                            "translation outshines original relative=$relative state=$state cover=$cover light=$lightScheme: " +
+                                "$translationLuminance <= $originalLuminance",
+                        )
+                    } else {
+                        assertTrue(
+                            translationLuminance < originalLuminance,
+                            "translation outshines original relative=$relative state=$state cover=$cover light=$lightScheme: " +
+                                "$translationLuminance >= $originalLuminance",
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** Drawer transitions are pure progress functions; no pointer state may enter them. */
@@ -521,6 +572,91 @@ class KaraokeWipeGeometryTest {
             assertTrue(slice.endChar > slice.startChar, "empty slice for line ${slice.line}")
             assertTrue(slice.startChar >= previousEnd - 1e-4f, "slices overlap")
             previousEnd = slice.endChar
+        }
+    }
+}
+
+/**
+ * [com.saltplayer.ui.component.KaraokeLine] paints the whole active line with `dimColor` and then
+ * repaints the already-sung characters with `highlightColor` inside the wipe clip, so the wipe is
+ * only visible when those two rendered colours differ enough. These tests pin that difference for
+ * both schemes and pin the row hierarchy around it.
+ */
+class KaraokeWipeContrastTest {
+
+    private val covers = listOf(
+        Color(0xFFE8611C), Color(0xFF2B6BFF), Color(0xFFF4F0E6), Color(0xFF10203A), Color(0xFF16A085),
+    )
+
+    private val cases: List<Pair<Color, Boolean>> =
+        covers.flatMap { cover -> listOf(false, true).map { light -> cover to light } }
+
+    private fun rendered(color: Color, alpha: Float, colors: Contrast.LyricColors): Color =
+        Contrast.over(color, alpha, colors.background)
+
+    @Test
+    fun `sung and pending characters of the active row clear the wipe minimum`() {
+        for ((cover, lightScheme) in cases) {
+            val colors = Contrast.lyricColors(cover, lightScheme)
+            val karaoke = Contrast.karaokeTone(colors)
+            println(
+                "KARAOKE_WIPE light=$lightScheme sung=${"%.3f".format(karaoke.sungRatio)} " +
+                    "pending=${"%.3f".format(karaoke.unsungRatio)} " +
+                    "wipe=${"%.3f".format(karaoke.wipeRatio)} " +
+                    "sungColor=${karaoke.sung} pendingColor=${karaoke.unsung}",
+            )
+            assertTrue(
+                karaoke.wipeRatio >= Contrast.KARAOKE_WIPE_MIN,
+                "karaoke wipe invisible: sung vs pending is ${karaoke.wipeRatio} " +
+                    "< ${Contrast.KARAOKE_WIPE_MIN} (cover=$cover light=$lightScheme)",
+            )
+            // Same ratio measured from the rendered layers, not from the reported field.
+            val measured = Contrast.contrastRatio(karaoke.sung, karaoke.unsung)
+            assertEquals(karaoke.wipeRatio, measured, 0.001f, "reported wipe ratio must be the rendered one")
+        }
+    }
+
+    @Test
+    fun `pending characters stay readable as upcoming text`() {
+        for ((cover, lightScheme) in cases) {
+            val colors = Contrast.lyricColors(cover, lightScheme)
+            val karaoke = Contrast.karaokeTone(colors)
+            assertTrue(
+                karaoke.unsungRatio >= Contrast.KARAOKE_PENDING_MIN,
+                "pending lyric text unreadable: ${karaoke.unsungRatio} < ${Contrast.KARAOKE_PENDING_MIN} " +
+                    "(cover=$cover light=$lightScheme)",
+            )
+            // Both wipe layers are opaque, so the ratio holds on any cover wash behind the lyrics.
+            assertEquals(1f, karaoke.sung.alpha, 0.0001f, "sung layer must be opaque")
+            assertEquals(1f, karaoke.unsung.alpha, 0.0001f, "pending layer must be opaque")
+        }
+    }
+
+    @Test
+    fun `the active row keeps the brightest text on the page`() {
+        for ((cover, lightScheme) in cases) {
+            val colors = Contrast.lyricColors(cover, lightScheme)
+            val karaoke = Contrast.karaokeTone(colors)
+            val near = Contrast.lyricTone(colors, Contrast.LyricRowState.Near)
+            val far = Contrast.lyricTone(colors, Contrast.LyricRowState.Far)
+            val nearRatio = Contrast.contrastRatio(rendered(near.original, near.originalAlpha, colors), colors.background)
+            val farRatio = Contrast.contrastRatio(rendered(far.original, far.originalAlpha, colors), colors.background)
+
+            assertTrue(
+                karaoke.sungRatio >= Contrast.HIGHLIGHT_MIN,
+                "sung row must stay at highlight level: ${karaoke.sungRatio} < ${Contrast.HIGHLIGHT_MIN}",
+            )
+            assertTrue(
+                karaoke.sungRatio > nearRatio && nearRatio > farRatio,
+                "row hierarchy broken: sung=${karaoke.sungRatio} near=$nearRatio far=$farRatio " +
+                    "(cover=$cover light=$lightScheme)",
+            )
+            // The pending half is dimmer than a Near row (forced by the 3:1 step, see karaokeTone),
+            // but the active row must still never be the dimmest text on the page.
+            assertTrue(
+                karaoke.unsungRatio > farRatio,
+                "pending text must stay above the far rows: ${karaoke.unsungRatio} <= $farRatio",
+            )
         }
     }
 }

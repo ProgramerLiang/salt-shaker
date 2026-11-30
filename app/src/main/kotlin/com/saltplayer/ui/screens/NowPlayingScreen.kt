@@ -87,6 +87,9 @@ fun NowPlayingScreen(vm: AppViewModel) {
     val lyricColors = remember(chrome.background, lightScheme) {
         Contrast.lyricColors(chrome.background, lightScheme)
     }
+    // The active row's sung/pending layers, computed once per palette: the wipe is only visible
+    // because these two opaque colours are KARAOKE_WIPE_MIN apart (see Contrast.karaokeTone).
+    val karaokeTone = remember(lyricColors) { Contrast.karaokeTone(lyricColors) }
     // Frame-driven clock: the player only publishes every ~400 ms, which would make the wipe step.
     val smoothPosition by rememberSmoothPosition(state.positionMs, state.playing, state.durationMs)
     // One lyric clock drives the current row and the karaoke wipe. The offset is applied exactly
@@ -286,8 +289,10 @@ fun NowPlayingScreen(vm: AppViewModel) {
                                                 fontWeight = FontWeight.SemiBold,
                                                 lineHeight = 26.sp,
                                             ),
-                                            dimColor = tone.translation.copy(alpha = tone.translationAlpha),
-                                            highlightColor = tone.original,
+                                            // Pending = dim grey, sung = full highlight: the two
+                                            // layers are KARAOKE_WIPE_MIN apart by construction.
+                                            dimColor = karaokeTone.unsung,
+                                            highlightColor = karaokeTone.sung,
                                         )
                                     } else {
                                         Text(

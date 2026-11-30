@@ -16,6 +16,24 @@ object Contrast {
     const val BODY_MIN = 4.5f
     const val HIGHLIGHT_MIN = 7.0f
 
+    /**
+     * Minimum WCAG ratio between the already-sung and the not-yet-sung characters of the active
+     * karaoke line.
+     *
+     * The wipe is a luminance step *inside* one line, so it needs a real ratio: the previous wiring
+     * painted the pending characters with the current row's *translation* tone (the same colour at
+     * alpha 0.94), which measures 1.12:1 and is invisible while the highlight sweeps past. 3:1 is
+     * the WCAG 2.x AA floor for large text — a 17sp semibold lyric line is large text — and is the
+     * lowest step that is unmistakable at normal viewing distance. The unit tests pin this value.
+     */
+    const val KARAOKE_WIPE_MIN = 3.0f
+
+    /**
+     * Pending characters still have to read as upcoming text, so they are held to the same WCAG AA
+     * large-text floor against the lyric background.
+     */
+    const val KARAOKE_PENDING_MIN = 3.0f
+
     enum class Polarity { LightText, DarkText }
 
     fun linearise(channel: Float): Float {
@@ -76,6 +94,16 @@ object Contrast {
             red = from.red + (to.red - from.red) * t,
             green = from.green + (to.green - from.green) * t,
             blue = from.blue + (to.blue - from.blue) * t,
+        )
+    }
+
+    /** Composites a translucent [foreground] over an opaque [background]. */
+    fun over(foreground: Color, alpha: Float, background: Color): Color {
+        val t = alpha.coerceIn(0f, 1f)
+        return Color(
+            red = background.red + (foreground.red - background.red) * t,
+            green = background.green + (foreground.green - background.green) * t,
+            blue = background.blue + (foreground.blue - background.blue) * t,
         )
     }
 
@@ -144,23 +172,11 @@ object Contrast {
         val translationAlpha: Float,
     ) {
         /** Relative luminance after compositing the translucent colour over [background]. */
-        fun renderedLuminance(background: Color): Float {
-            fun over(color: Color, alpha: Float) = Color(
-                background.red + (color.red - background.red) * alpha,
-                background.green + (color.green - background.green) * alpha,
-                background.blue + (color.blue - background.blue) * alpha,
-            )
-            return relativeLuminance(over(original, originalAlpha))
-        }
+        fun renderedLuminance(background: Color): Float =
+            relativeLuminance(over(original, originalAlpha, background))
 
-        fun translationRenderedLuminance(background: Color): Float {
-            val over = Color(
-                background.red + (translation.red - background.red) * translationAlpha,
-                background.green + (translation.green - background.green) * translationAlpha,
-                background.blue + (translation.blue - background.blue) * translationAlpha,
-            )
-            return relativeLuminance(over)
-        }
+        fun translationRenderedLuminance(background: Color): Float =
+            relativeLuminance(over(translation, translationAlpha, background))
     }
 
     /**
@@ -186,6 +202,62 @@ object Contrast {
             translation = colors.body,
             originalAlpha = 0.34f,
             translationAlpha = 0.24f,
+        )
+    }
+
+    /**
+     * The two layers of the active karaoke line, plus the ratios they are guaranteed at.
+     *
+     * Both colours are opaque: the wipe guarantee must not depend on how much cover-colour wash
+     * happens to be painted behind the lyric column, so neither layer is left translucent.
+     */
+    data class KaraokeTone(
+        val sung: Color,
+        val unsung: Color,
+        val sungRatio: Float,
+        val unsungRatio: Float,
+        val wipeRatio: Float,
+    )
+
+    /**
+     * Splits the active lyric line into its already-sung and not-yet-sung halves.
+     *
+     * [KaraokeLine][com.saltplayer.ui.component.KaraokeLine] paints the whole line with
+     * [KaraokeTone.unsung] and then repaints the swept part with [KaraokeTone.sung], so the *only*
+     * thing that makes the wipe visible is the step between those two renderings. The old wiring
+     * reused the current row's translation tone for the pending half — the same colour at alpha
+     * 0.94 against an opaque highlight — which measured 1.12:1 and could not be seen.
+     *
+     * The pending colour is the largest step away from the sung colour that still clears
+     * [KARAOKE_WIPE_MIN], so pending text is as legible as the threshold allows: 5.2:1 (dark) /
+     * 4.8:1 (light) against the lyric bed, comfortably past [KARAOKE_PENDING_MIN].
+     *
+     * Hierarchy note: pending is dimmer than the neighbouring (`Near`) row — 15.6:1 divided by a
+     * 3:1 step cannot leave pending brighter than a row that must keep 4.5:1 as body text, so the
+     * ordering that holds is sung (~15.6:1) > Near (~6.8:1) > pending (~5.2:1) > Far (~3.0:1); the
+     * active row is still the brightest row on screen.
+     */
+    fun karaokeTone(colors: LyricColors): KaraokeTone {
+        val background = colors.background
+        val sung = colors.highlight.copy(alpha = 1f)
+        // Largest pending alpha whose composite is still KARAOKE_WIPE_MIN away from the sung layer.
+        var low = 0f
+        var high = 1f
+        repeat(24) {
+            val mid = (low + high) / 2f
+            if (contrastRatio(sung, over(sung, mid, background)) >= KARAOKE_WIPE_MIN) {
+                low = mid
+            } else {
+                high = mid
+            }
+        }
+        val unsung = over(sung, low, background)
+        return KaraokeTone(
+            sung = sung,
+            unsung = unsung,
+            sungRatio = contrastRatio(sung, background),
+            unsungRatio = contrastRatio(unsung, background),
+            wipeRatio = contrastRatio(sung, unsung),
         )
     }
 
