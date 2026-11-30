@@ -93,7 +93,15 @@ object Contrast {
         lightScheme: Boolean,
         minimumBodyRatio: Float = BODY_MIN,
     ): LyricColors {
-        var background = flattenToScheme(base, lightScheme)
+        // Start from the same neutral bed the flow canvas actually paints. The previous
+        // 0.22/0.80 luminance targets left light-scheme text only ~3.6:1 against a light bed,
+        // which made any dimmed translation unreadable.
+        val neutral = if (lightScheme) {
+            com.saltplayer.ui.component.FlowPaletteLayers.LIGHT_BED_LUMINANCE
+        } else {
+            com.saltplayer.ui.component.FlowPaletteLayers.DARK_BED_LUMINANCE
+        }
+        var background = Color(neutral, neutral, neutral)
         var polarity = if (lightScheme) Polarity.DarkText else Polarity.LightText
         var body = textColor(polarity)
         var guard = 0
@@ -115,6 +123,69 @@ object Contrast {
             translation = body.copy(alpha = 0.70f),
             bodyRatio = contrastRatio(body.copy(alpha = 0.92f), background),
             highlightRatio = contrastRatio(body, background),
+        )
+    }
+
+    /** Visual state of a lyric row; the translation must follow the same state as its original. */
+    enum class LyricRowState { Current, Near, Far }
+
+    /**
+     * Original/translation colours for one lyric row.
+     *
+     * The alpha on [original] and [translation] is applied by the renderer over the guaranteed
+     * opaque lyric background. Translation is always one step softer than the original: it is
+     * clearly visible on the current row, and fades together with near/far rows without ever
+     * outshining the original.
+     */
+    data class LyricTone(
+        val original: Color,
+        val translation: Color,
+        val originalAlpha: Float,
+        val translationAlpha: Float,
+    ) {
+        /** Relative luminance after compositing the translucent colour over [background]. */
+        fun renderedLuminance(background: Color): Float {
+            fun over(color: Color, alpha: Float) = Color(
+                background.red + (color.red - background.red) * alpha,
+                background.green + (color.green - background.green) * alpha,
+                background.blue + (color.blue - background.blue) * alpha,
+            )
+            return relativeLuminance(over(original, originalAlpha))
+        }
+
+        fun translationRenderedLuminance(background: Color): Float {
+            val over = Color(
+                background.red + (translation.red - background.red) * translationAlpha,
+                background.green + (translation.green - background.green) * translationAlpha,
+                background.blue + (translation.blue - background.blue) * translationAlpha,
+            )
+            return relativeLuminance(over)
+        }
+    }
+
+    /**
+     * Pure tone selection. [colors] already guarantees the opaque body/highlight colours meet the
+     * WCAG threshold against its own background; the alphas here preserve the visual hierarchy
+     * while keeping the current-row translation comfortably readable.
+     */
+    fun lyricTone(colors: LyricColors, state: LyricRowState): LyricTone = when (state) {
+        LyricRowState.Current -> LyricTone(
+            original = colors.highlight,
+            translation = colors.body,
+            originalAlpha = 1f,
+            translationAlpha = 0.94f,
+        )
+        LyricRowState.Near -> LyricTone(
+            original = colors.body,
+            translation = colors.body,
+            originalAlpha = 0.62f,
+            translationAlpha = 0.48f,
+        )
+        LyricRowState.Far -> LyricTone(
+            original = colors.body,
+            translation = colors.body,
+            originalAlpha = 0.34f,
+            translationAlpha = 0.24f,
         )
     }
 

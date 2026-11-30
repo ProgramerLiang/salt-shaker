@@ -229,6 +229,7 @@ fun NowPlayingScreen(vm: AppViewModel) {
                         !lyrics.synced -> LazyColumn(modifier = Modifier.fillMaxSize()) {
                             items(lyrics.lines.size) { index ->
                                 val line = lyrics.lines[index]
+                                val tone = Contrast.lyricTone(lyricColors, Contrast.LyricRowState.Near)
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -236,7 +237,7 @@ fun NowPlayingScreen(vm: AppViewModel) {
                                 ) {
                                     Text(
                                         text = line.text,
-                                        color = chrome.secondary,
+                                        color = tone.original.copy(alpha = tone.originalAlpha),
                                         fontSize = 14.sp,
                                         lineHeight = 22.sp,
                                     )
@@ -244,7 +245,7 @@ fun NowPlayingScreen(vm: AppViewModel) {
                                         Spacer(Modifier.height(2.dp))
                                         Text(
                                             text = line.translation!!,
-                                            color = chrome.secondary.copy(alpha = 0.8f),
+                                            color = tone.translation.copy(alpha = tone.translationAlpha),
                                             fontSize = 12.sp,
                                             lineHeight = 18.sp,
                                         )
@@ -258,11 +259,13 @@ fun NowPlayingScreen(vm: AppViewModel) {
                                 val line = lyrics.lines[index]
                                 val active = index == currentLine
                                 val distance = if (currentLine < 0) 2 else kotlin.math.abs(index - currentLine)
-                                val alpha = when {
-                                    distance == 1 -> 0.62f
-                                    distance == 2 -> 0.34f
-                                    else -> 0.20f
+                                val rowState = when {
+                                    active -> Contrast.LyricRowState.Current
+                                    distance == 1 -> Contrast.LyricRowState.Near
+                                    else -> Contrast.LyricRowState.Far
                                 }
+                                val tone = Contrast.lyricTone(lyricColors, rowState)
+                                val alpha = tone.originalAlpha
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -281,13 +284,13 @@ fun NowPlayingScreen(vm: AppViewModel) {
                                                 fontWeight = FontWeight.SemiBold,
                                                 lineHeight = 26.sp,
                                             ),
-                                            dimColor = lyricColors.body.copy(alpha = 0.5f),
-                                            highlightColor = lyricColors.highlight,
+                                            dimColor = tone.translation.copy(alpha = tone.translationAlpha),
+                                            highlightColor = tone.original,
                                         )
                                     } else {
                                         Text(
                                             text = line.text,
-                                            color = lyricColors.body.copy(alpha = alpha),
+                                            color = tone.original.copy(alpha = alpha),
                                             fontSize = 15.sp,
                                             lineHeight = 22.sp,
                                         )
@@ -298,7 +301,7 @@ fun NowPlayingScreen(vm: AppViewModel) {
                                         Spacer(Modifier.height(3.dp))
                                         Text(
                                             text = line.translation!!,
-                                            color = if (active) chrome.accentText else chrome.secondary.copy(alpha = 0.85f),
+                                            color = tone.translation.copy(alpha = tone.translationAlpha),
                                             fontSize = 13.sp,
                                             lineHeight = 19.sp,
                                         )

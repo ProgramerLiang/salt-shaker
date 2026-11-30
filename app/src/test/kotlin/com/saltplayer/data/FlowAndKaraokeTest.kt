@@ -115,6 +115,97 @@ class ContrastTest {
     }
 }
 
+/** Translation follows the owning lyric row's brightness state without outshining it. */
+class LyricTranslationToneTest {
+    private val covers = listOf(
+        Color(0xFFE8611C), Color(0xFF2B6BFF), Color(0xFFF4F0E6), Color(0xFF10203A), Color(0xFF16A085),
+    )
+
+    @Test
+    fun `translation is softer than its original for every row state`() {
+        for (cover in covers) {
+            for (lightScheme in listOf(false, true)) {
+                val colors = Contrast.lyricColors(cover, lightScheme)
+                for (state in Contrast.LyricRowState.entries) {
+                    val tone = Contrast.lyricTone(colors, state)
+                    assertTrue(
+                        tone.translationAlpha < tone.originalAlpha,
+                        "translation alpha ${tone.translationAlpha} >= original ${tone.originalAlpha} state=$state cover=$cover light=$lightScheme",
+                    )
+                    val originalLuminance = tone.renderedLuminance(colors.background)
+                    val translationLuminance = tone.translationRenderedLuminance(colors.background)
+                    // Light text gets brighter with luminance; dark text gets dimmer. Either way
+                    // the translation must be closer to the background than the original.
+                    if (lightScheme) {
+                        assertTrue(
+                            translationLuminance > originalLuminance,
+                            "light scheme translation outshines original: $translationLuminance <= $originalLuminance state=$state",
+                        )
+                    } else {
+                        assertTrue(
+                            translationLuminance < originalLuminance,
+                            "dark scheme translation outshines original: $translationLuminance >= $originalLuminance state=$state",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `row states keep the current row brightest and far row dimmest`() {
+        val colors = Contrast.lyricColors(Color(0xFFE8611C), false)
+        val current = Contrast.lyricTone(colors, Contrast.LyricRowState.Current)
+        val near = Contrast.lyricTone(colors, Contrast.LyricRowState.Near)
+        val far = Contrast.lyricTone(colors, Contrast.LyricRowState.Far)
+        assertTrue(current.originalAlpha > near.originalAlpha)
+        assertTrue(near.originalAlpha > far.originalAlpha)
+        assertTrue(current.translationAlpha > near.translationAlpha)
+        assertTrue(near.translationAlpha > far.translationAlpha)
+        // Current-row translation remains a readable secondary line, not a ghost.
+        assertTrue(current.translationAlpha >= 0.85f)
+    }
+
+    @Test
+    fun `tone table documents the rendered hierarchy`() {
+        val covers = listOf(Color(0xFFE8611C), Color(0xFFF4F0E6))
+        for (cover in covers) {
+            for (light in listOf(false, true)) {
+                val colors = Contrast.lyricColors(cover, light)
+                for (state in Contrast.LyricRowState.entries) {
+                    val tone = Contrast.lyricTone(colors, state)
+                    val original = tone.renderedLuminance(colors.background)
+                    val translation = tone.translationRenderedLuminance(colors.background)
+                    println(
+                        "LYRIC_TONE cover=$cover light=$light state=$state " +
+                            "origA=${tone.originalAlpha} transA=${tone.translationAlpha} " +
+                            "origL=${"%.3f".format(original)} transL=${"%.3f".format(translation)}"
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `current translation clears the body contrast threshold`() {
+        for (cover in covers) {
+            for (lightScheme in listOf(false, true)) {
+                val colors = Contrast.lyricColors(cover, lightScheme)
+                val tone = Contrast.lyricTone(colors, Contrast.LyricRowState.Current)
+                val translated = Color(
+                    colors.background.red + (tone.translation.red - colors.background.red) * tone.translationAlpha,
+                    colors.background.green + (tone.translation.green - colors.background.green) * tone.translationAlpha,
+                    colors.background.blue + (tone.translation.blue - colors.background.blue) * tone.translationAlpha,
+                )
+                assertTrue(
+                    Contrast.contrastRatio(translated, colors.background) >= Contrast.BODY_MIN,
+                    "current translation below body minimum cover=$cover light=$lightScheme",
+                )
+            }
+        }
+    }
+}
+
 /** Drawer transitions are pure progress functions; no pointer state may enter them. */
 class DrawerMotionTest {
     @Test
