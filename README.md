@@ -13,7 +13,7 @@
 | 能力 | 状态 |
 |:--|:--|
 | 编译 | `./gradlew :app:compileKotlin` 通过 |
-| 测试 | `./gradlew :app:test` 135 项通过 |
+| 测试 | `./gradlew :app:test` 136 项通过、0 跳过（音频后端的探测结果可注入，因此在没有 GStreamer、没有声卡的机器上也会真实跑过同一套逻辑；另有一项用真实探测自查本机后端） |
 | 包 | Arch `.pkg.tar.zst`、Deb、Rpm、tar.gz、AppImage，五种均可由本机构建；其中 AppImage 由 `scripts/build-appimage.sh` 封包（本机与 CI 都走这个脚本） |
 | 音频后端 | GStreamer（主）→ libmpv → Java Sound，设置页展示探测结果与安装命令 |
 | MPRIS | 名称注册与 PlayPause/Next 等方法实测通过 |

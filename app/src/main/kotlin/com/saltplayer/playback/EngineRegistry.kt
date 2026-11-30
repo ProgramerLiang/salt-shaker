@@ -9,13 +9,33 @@ import com.saltplayer.playback.mpv.MpvAudioEngine
 import com.saltplayer.playback.sound.JavaSoundAudioEngine
 
 /**
+ * The environment's verdict on one backend.
+ *
+ * The production path ([Real]) is the engine's own [AudioEngine.prepare], i.e. a real check:
+ * GStreamer is initialised, libmpv is dlopen'ed and Java Sound is asked for its mixers. It is a
+ * parameter so tests can feed the registry a controlled machine (no GStreamer, no sound card)
+ * and still assert the registry logic instead of the machine it happens to run on.
+ */
+fun interface EngineProber {
+
+    /** Verifies that [engine] works here; throws when it does not. */
+    @Throws(EngineUnavailableException::class)
+    fun verify(engine: AudioEngine)
+
+    companion object {
+        /** Real probing: asks the backend to initialise itself. */
+        val Real: EngineProber = EngineProber { engine -> engine.prepare() }
+    }
+}
+
+/**
  * Probes every backend once, in documented priority order, and hands out a prepared engine.
  *
- * Probing is a real availability check: GStreamer is initialised, libmpv is dlopen'ed and Java
- * Sound is asked for its mixers. A backend that fails to prepare is reported with the reason
- * and an install hint instead of being silently replaced.
+ * Probing is a real availability check, performed through [prober]: GStreamer is initialised,
+ * libmpv is dlopen'ed and Java Sound is asked for its mixers. A backend that fails to prepare is
+ * reported with the reason and an install hint instead of being silently replaced.
  */
-class EngineRegistry {
+class EngineRegistry(private val prober: EngineProber = EngineProber.Real) {
 
     data class Probe(val descriptor: EngineDescriptor, val factory: () -> AudioEngine)
 
@@ -67,7 +87,7 @@ class EngineRegistry {
         val result = probes.map { probe ->
             val engine = probe.factory()
             val descriptor = try {
-                engine.prepare()
+                prober.verify(engine)
                 probe.descriptor.copy(available = true, detail = describeAvailable(engine))
             } catch (error: Throwable) {
                 probe.descriptor.copy(
@@ -109,7 +129,7 @@ class EngineRegistry {
             val probe = probes.firstOrNull { it.descriptor.id == id } ?: continue
             val engine = probe.factory()
             try {
-                engine.prepare()
+                prober.verify(engine)
                 Log.info("Engine", "using backend '$id'")
                 return PreparedEngine(engine)
             } catch (error: Throwable) {
