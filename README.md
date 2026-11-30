@@ -13,7 +13,7 @@
 | 能力 | 状态 |
 |:--|:--|
 | 编译 | `./gradlew :app:compileKotlin` 通过 |
-| 测试 | `./gradlew :app:test` 69 项通过 |
+| 测试 | `./gradlew :app:test` 135 项通过 |
 | 包 | Arch `.pkg.tar.zst`、Deb、tar.gz（CI 另出 Rpm/AppImage） |
 | 音频后端 | GStreamer（主）→ libmpv → Java Sound，设置页展示探测结果与安装命令 |
 | MPRIS | 名称注册与 PlayPause/Next 等方法实测通过 |
@@ -39,7 +39,8 @@ Arch 用户本地构建（无需 root）：
 
 ```bash
 ./gradlew :app:packageArch
-sudo pacman -U app/build/compose/binaries/main/arch/salt-shaker-0.2.0-1-x86_64.pkg.tar.zst
+# 产物名带当前版本，如 salt-shaker-0.2.6-1-x86_64.pkg.tar.zst
+sudo pacman -U app/build/compose/binaries/main/arch/salt-shaker-*-1-x86_64.pkg.tar.zst
 ```
 
 ## 配置与数据
