@@ -104,18 +104,40 @@ compose.desktop {
 }
 
 /**
+ * Compose maps [TargetFormat.AppImage] onto the very same jpackage app image that
+ * `createDistributable` builds: both tasks declare `compose/binaries/main/app` as their
+ * output directory. Every task that reads that directory therefore also reads an output of
+ * `packageAppImage`, and Gradle rejects such a build with an "implicit dependency"
+ * validation error unless the ordering is declared — this is what failed CI's package step.
+ */
+val appImageDir = layout.buildDirectory.dir("compose/binaries/main/app")
+
+/** Keeps the two writers of [appImageDir] from clobbering each other under parallel builds. */
+tasks.configureEach {
+    if (name == "packageAppImage") {
+        mustRunAfter("createDistributable")
+    }
+}
+
+/** Declares the ordering a task needs in order to consume [appImageDir]. */
+fun Task.consumesAppImage() {
+    dependsOn("createDistributable")
+    mustRunAfter("packageAppImage")
+}
+
+/**
  * Compose's [TargetFormat] has no tar.gz target, so build one from the jpackage
  * app image produced by `createDistributable`.
  */
 val packageTarGz by tasks.registering(Tar::class) {
     group = "compose desktop"
     description = "Packs the native distributable into a portable .tar.gz archive"
-    dependsOn("createDistributable")
+    consumesAppImage()
     archiveFileName.set("salt-shaker-${project.version}-linux-x64.tar.gz")
     destinationDirectory.set(layout.buildDirectory.dir("compose/binaries/main/tar.gz"))
     compression = Compression.GZIP
     archiveExtension.set("tar.gz")
-    from(layout.buildDirectory.dir("compose/binaries/main/app")) {
+    from(appImageDir) {
         into("salt-shaker")
     }
 }
@@ -128,8 +150,8 @@ val packageTarGz by tasks.registering(Tar::class) {
 val packageDebFallback by tasks.registering(Exec::class) {
     group = "compose desktop"
     description = "Builds a .deb from the app image without dpkg-deb or fakeroot"
-    dependsOn("createDistributable")
-    val imageDir = layout.buildDirectory.dir("compose/binaries/main/app/salt-shaker")
+    consumesAppImage()
+    val imageDir = appImageDir.map { it.dir("salt-shaker") }
     val outputFile = layout.buildDirectory.file("compose/binaries/main/deb/salt-shaker_${project.version}_amd64.deb")
     inputs.dir(imageDir)
     outputs.file(outputFile)
@@ -146,8 +168,8 @@ val packageDebFallback by tasks.registering(Exec::class) {
 val packageArch by tasks.registering(Exec::class) {
     group = "compose desktop"
     description = "Builds a standard Arch .pkg.tar.zst from the app image"
-    dependsOn("createDistributable")
-    val imageDir = layout.buildDirectory.dir("compose/binaries/main/app/salt-shaker")
+    consumesAppImage()
+    val imageDir = appImageDir.map { it.dir("salt-shaker") }
     val outputFile = layout.buildDirectory.file("compose/binaries/main/arch/salt-shaker-${project.version}-1-x86_64.pkg.tar.zst")
     inputs.dir(imageDir)
     inputs.file(rootProject.file("icons/icon.png"))
