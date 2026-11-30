@@ -113,9 +113,20 @@ object LrcParser {
             }
         }
         merged.sortBy { it.timeMs }
+        // A line lasts until the next one starts. Plain `.lrc` files carry no end time, and without
+        // one the line-level wipe saw a zero-length line and painted the whole row as already sung.
+        val resolved = merged.mapIndexed { index, line ->
+            if (line.endMs > line.timeMs) {
+                line
+            } else {
+                val next = merged.getOrNull(index + 1)?.timeMs
+                val end = if (next != null && next > line.timeMs) next else line.timeMs + DEFAULT_LINE_MS
+                line.copy(endMs = end)
+            }
+        }
 
         return Lyrics(
-            lines = merged,
+            lines = resolved,
             synced = true,
             offsetMs = offsetMs,
             title = title,
@@ -125,6 +136,9 @@ object LrcParser {
             source = source,
         )
     }
+
+    /** Fallback duration for the last line of a file that carries no end time. */
+    private const val DEFAULT_LINE_MS = 4_000L
 
     /** Splits an enhanced line into words using the inline `<mm:ss.xx>` markers. */
     private fun buildInlineWords(line: String, plain: String): List<LyricWord> {

@@ -4,6 +4,7 @@ package com.saltplayer.lyrics
 
 import com.saltplayer.domain.lyrics.LrcParser
 import com.saltplayer.domain.lyrics.TtmlParser
+import com.saltplayer.domain.lyrics.KaraokeWipe
 import com.saltplayer.domain.lyrics.YrcParser
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -169,5 +170,93 @@ class WordLevelLyricsTest {
         assertEquals(-1, lyrics.indexAt(500))
         assertEquals(0, lyrics.indexAt(1_200))
         assertEquals(1, lyrics.indexAt(2_000))
+    }
+
+    private val ttmlInlineTranslation = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+          <body><div>
+            <p begin="00:00:01.000" end="00:00:03.000">
+              <span begin="00:00:01.000" end="00:00:01.500">Hello </span>
+              <span begin="00:00:01.500" end="00:00:02.500">brave </span>
+              <span begin="00:00:02.500" end="00:00:03.000">world</span>
+              <span ttm:role="x-translation">你好勇敢的世界</span>
+            </p>
+          </div></body>
+        </tt>
+    """.trimIndent()
+
+    @Test
+    fun `inline translation spans become the sub-line instead of sung words`() {
+        val lyrics = TtmlParser.parse(ttmlInlineTranslation)
+        assertEquals(1, lyrics.lines.size)
+        val line = lyrics.lines.single()
+        assertEquals("Hello brave world", line.text, "the translation must not be glued into the sung text")
+        assertEquals("你好勇敢的世界", line.translation)
+        assertEquals(3, line.words.size, "the translation span is not a timed word")
+        assertEquals(listOf("Hello ", "brave ", "world"), line.words.map { it.text })
+        assertTrue(lyrics.wordSynced)
+        // The wipe counts sung characters only: half of "Hello " is 3 characters in.
+        assertEquals(3f, KaraokeWipe.offsetAt(line, 1_250), 1e-4f)
+        assertEquals(17f, KaraokeWipe.offsetAt(line, 3_000), 1e-4f)
+    }
+
+    @Test
+    fun `a paragraph that only holds a translation merges into the sung line`() {
+        val raw = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <body><div>
+                <p begin="00:00:01.000" end="00:00:02.000">
+                  <span begin="00:00:01.000" end="00:00:02.000">Hi</span>
+                </p>
+                <p begin="00:00:01.000" end="00:00:02.000">
+                  <span ttm:role="x-translation">嗨</span>
+                </p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val lyrics = TtmlParser.parse(raw)
+        assertEquals(1, lyrics.lines.size, "the translation paragraph must merge, not become a lyric line")
+        assertEquals("Hi", lyrics.lines.single().text)
+        assertEquals("嗨", lyrics.lines.single().translation)
+    }
+
+    @Test
+    fun `missing spaces between latin word spans are restored but cjk and apostrophes stay glued`() {
+        val raw = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <body><div>
+                <p begin="00:00:01.000" end="00:00:05.000">
+                  <span begin="00:00:01.000" end="00:00:02.000">love</span>
+                  <span begin="00:00:02.000" end="00:00:03.000">we</span>
+                  <span begin="00:00:03.000" end="00:00:04.000">don</span>
+                  <span begin="00:00:04.000" end="00:00:05.000">'t stop</span>
+                </p>
+                <p begin="00:00:06.000" end="00:00:08.000">
+                  <span begin="00:00:06.000" end="00:00:07.000">你</span>
+                  <span begin="00:00:07.000" end="00:00:08.000">总是</span>
+                </p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val lines = TtmlParser.parse(raw).lines
+        assertEquals("love we don't stop", lines[0].text)
+        assertEquals("你总是", lines[1].text, "CJK characters must not gain spaces")
+        // word texts and the joined line text stay in sync, so the wipe offset is exact
+        assertEquals(lines[0].text.length, lines[0].words.sumOf { it.text.length })
+        assertEquals(6.5f, KaraokeWipe.offsetAt(lines[0], 2_500), 1e-4f)
+    }
+
+    @Test
+    fun `plain lrc lines get a real end time so the wipe can advance`() {
+        val lyrics = LrcParser.parse("[00:01.00]first line\n[00:03.00]second line")
+        assertEquals(3_000L, lyrics.lines[0].endMs, "a line lasts until the next one starts")
+        assertEquals(7_000L, lyrics.lines[1].endMs, "the last line gets a 4 s tail")
+        val line = lyrics.lines[0]
+        assertEquals(5f, KaraokeWipe.offsetAt(line, 2_000), 1e-4f, "half of the line is sung")
+        assertTrue(KaraokeWipe.offsetAt(line, 1_500) in 0.1f..4.9f, "the wipe must be mid-line")
+        assertEquals(line.text.length.toFloat(), KaraokeWipe.offsetAt(line, 3_000), 1e-4f)
     }
 }

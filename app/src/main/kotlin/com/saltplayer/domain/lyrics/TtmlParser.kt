@@ -37,15 +37,18 @@ object TtmlParser {
             val agent = element.getAttribute("ttm:agent").ifBlank {
                 element.getAttributeNS("http://www.w3.org/ns/ttml#metadata", "agent")
             }
-            val words = readWords(element, beginMs, endMs)
-            val text = words.joinToString("") { it.text }.ifBlank {
-                element.textContent.orEmpty().trim()
+            val (words, inlineTranslation) = readParagraph(element, beginMs, endMs)
+            // A paragraph whose only span is a translation carries no sung text of its own; keep it
+            // as a translation-only line so mergeTranslations() can attach it to the real line.
+            val sungText = words.joinToString("") { it.text }
+            val text = sungText.ifBlank {
+                if (inlineTranslation != null) "" else element.textContent.orEmpty().trim()
             }
-            if (text.isEmpty()) continue
+            if (text.isEmpty() && inlineTranslation == null) continue
             lines += LyricLine(
                 timeMs = beginMs,
                 text = text,
-                translation = null,
+                translation = inlineTranslation,
                 endMs = if (endMs > beginMs) endMs else beginMs + words.sumOf { it.endMs - it.timeMs },
                 words = words,
                 // remember the agent for the merge step below
@@ -73,21 +76,39 @@ object TtmlParser {
         )
     }
 
-    /** Reads `<span>` children as words; a paragraph without spans becomes one line-level word. */
-    private fun readWords(paragraph: Element, lineStart: Long, lineEnd: Long): List<LyricWord> {
+    /**
+     * Reads the `<span>` children of one paragraph as sung words plus, separately, the inline
+     * translation spans.
+     *
+     * AMLL-style files put the translation inside the sung paragraph as
+     * `<span ttm:role="x-translation">…</span>`, often without a `begin` attribute. Reading those
+     * spans as words (the old behaviour) glued the translation into the sung text: the line then
+     * wrapped into "English + 译文" without a break, and because the text was also wiped as if it
+     * were sung, the row looked like overlapping, unreadable lyrics.
+     */
+    private fun readParagraph(paragraph: Element, lineStart: Long, lineEnd: Long): Pair<List<LyricWord>, String?> {
         val spans = paragraph.getElementsByTagNameNS("*", "span")
         val raw = mutableListOf<LyricWord>()
+        val translations = mutableListOf<String>()
         for (index in 0 until spans.length) {
             val span = spans.item(index) as? Element ?: continue
+            // Whitespace-only spans are real: they carry the space between two words.
             val text = span.textContent.orEmpty()
             if (text.isEmpty()) continue
+            if (isTranslationSpan(span)) {
+                val translation = text.trim()
+                if (translation.isNotEmpty()) translations += translation
+                continue
+            }
             val start = parseTime(span.getAttribute("begin")) ?: lineStart
             val end = parseTime(span.getAttribute("end"))
             raw += LyricWord(start, end ?: start, text)
         }
-        if (raw.isEmpty()) return emptyList()
+        restoreMissingSpaces(raw)
+        val translation = translations.filter { it.isNotEmpty() }.joinToString(" ").ifBlank { null }
+        if (raw.isEmpty()) return emptyList<LyricWord>() to translation
         // Fill missing ends from the next word, then from the line end.
-        return raw.mapIndexed { index, word ->
+        val words = raw.mapIndexed { index, word ->
             val next = raw.getOrNull(index + 1)?.timeMs
             val resolvedEnd = when {
                 word.endMs > word.timeMs -> word.endMs
@@ -97,7 +118,46 @@ object TtmlParser {
             }
             word.copy(endMs = resolvedEnd)
         }
+        return words to translation
     }
+
+    /**
+     * Restores the word separator some AMLL files omit.
+     *
+     * Those files end a phrase span without the trailing space (`>love</span>` followed by
+     * `>we </span>`), so a naive concatenation renders `lovewe`. When the next span starts with an
+     * ASCII word character and the previous one does not already end with whitespace or a binding
+     * character (`(`, `'`, `-`, …), one space is appended to the earlier word. CJK text, commas and
+     * apostrophes are untouched, so `你总是` and `don't` stay glued exactly as written.
+     */
+    private fun restoreMissingSpaces(words: MutableList<LyricWord>) {
+        for (index in 1 until words.size) {
+            val previous = words[index - 1]
+            val next = words[index]
+            if (previous.text.isEmpty() || next.text.isEmpty()) continue
+            val left = previous.text.last()
+            val right = next.text.first()
+            if (!right.isAsciiWordChar()) continue
+            if (left.isWhitespace() || left in BINDING_CHARS) continue
+            words[index - 1] = previous.copy(text = previous.text + " ")
+        }
+    }
+
+    private fun Char.isAsciiWordChar(): Boolean =
+        this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9'
+
+    /** Characters that attach to the following word and must not gain a space. */
+    private const val BINDING_CHARS = "([{'\"-/“‘（【"
+
+    /** True for spans that carry a translation or background vocal instead of sung text. */
+    private fun isTranslationSpan(span: Element): Boolean {
+        val role = span.getAttributeNS(TTM_NS, "role").ifBlank { span.getAttribute("ttm:role") }
+        return role in TRANSLATION_ROLES
+    }
+
+    private const val TTM_NS = "http://www.w3.org/ns/ttml#metadata"
+
+    private val TRANSLATION_ROLES = setOf("x-translation", "x-bg", "translation")
 
     /**
      * Lines whose text was left empty hold the translation of the closest earlier line that

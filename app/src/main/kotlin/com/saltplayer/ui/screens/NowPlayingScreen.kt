@@ -49,6 +49,7 @@ import com.saltplayer.ui.AppViewModel
 import com.saltplayer.ui.component.CoverColorCache
 import com.saltplayer.ui.component.CoverImage
 import com.saltplayer.ui.component.SaltSlider
+import com.saltplayer.ui.component.KaraokeLine
 import com.saltplayer.ui.component.FlowBackground
 import com.saltplayer.ui.component.FlowPaletteLayers
 import com.saltplayer.ui.component.RoundIconButton
@@ -227,13 +228,28 @@ fun NowPlayingScreen(vm: AppViewModel) {
 
                         !lyrics.synced -> LazyColumn(modifier = Modifier.fillMaxSize()) {
                             items(lyrics.lines.size) { index ->
-                                Text(
-                                    text = lyrics.lines[index].text,
-                                    color = chrome.secondary,
-                                    fontSize = 14.sp,
-                                    lineHeight = 22.sp,
-                                    modifier = Modifier.padding(vertical = 3.dp),
-                                )
+                                val line = lyrics.lines[index]
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 3.dp),
+                                ) {
+                                    Text(
+                                        text = line.text,
+                                        color = chrome.secondary,
+                                        fontSize = 14.sp,
+                                        lineHeight = 22.sp,
+                                    )
+                                    if (vm.settings.showLyricTranslation && !line.translation.isNullOrBlank()) {
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = line.translation!!,
+                                            color = chrome.secondary.copy(alpha = 0.8f),
+                                            fontSize = 12.sp,
+                                            lineHeight = 18.sp,
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -241,45 +257,50 @@ fun NowPlayingScreen(vm: AppViewModel) {
                             items(lyrics.lines.size) { index ->
                                 val line = lyrics.lines[index]
                                 val active = index == currentLine
+                                val distance = if (currentLine < 0) 2 else kotlin.math.abs(index - currentLine)
+                                val alpha = when {
+                                    distance == 1 -> 0.62f
+                                    distance == 2 -> 0.34f
+                                    else -> 0.20f
+                                }
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable { vm.player.seekTo(line.timeMs - lyrics.offsetMs) }
-                                        .padding(vertical = 5.dp),
+                                        .padding(vertical = 6.dp),
                                 ) {
                                     if (active) {
-                                        com.saltplayer.ui.component.KaraokeLine(
+                                        // The karaoke row measures its own wrapped layout and sizes itself
+                                        // from it, so a long line grows the row instead of overlapping the
+                                        // next one. The wipe is clipped per visual line, in reading order.
+                                        KaraokeLine(
                                             line = line,
                                             positionMs = smoothPosition,
                                             style = androidx.compose.ui.text.TextStyle(
                                                 fontSize = 17.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                lineHeight = 24.sp,
+                                                lineHeight = 26.sp,
                                             ),
-                                            dimColor = lyricColors.body.copy(alpha = 0.35f),
+                                            dimColor = lyricColors.body.copy(alpha = 0.5f),
                                             highlightColor = lyricColors.highlight,
                                         )
                                     } else {
-                                        val distance = if (currentLine < 0) 2 else kotlin.math.abs(index - currentLine)
-                                        val alpha = when {
-                                            active -> 1f
-                                            distance == 1 -> 0.55f
-                                            distance == 2 -> 0.32f
-                                            else -> 0.18f
-                                        }
                                         Text(
                                             text = line.text,
                                             color = lyricColors.body.copy(alpha = alpha),
-                                            fontSize = if (active) 17.sp else 15.sp,
-                                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                            lineHeight = 24.sp,
+                                            fontSize = 15.sp,
+                                            lineHeight = 22.sp,
                                         )
                                     }
-                                    if (vm.settings.showLyricTranslation && line.translation != null) {
+                                    // The translation is its own sub-line for every row, so it can never
+                                    // be measured away or painted over the original text.
+                                    if (vm.settings.showLyricTranslation && !line.translation.isNullOrBlank()) {
+                                        Spacer(Modifier.height(3.dp))
                                         Text(
                                             text = line.translation!!,
-                                            color = if (active) chrome.accentText else chrome.secondary,
+                                            color = if (active) chrome.accentText else chrome.secondary.copy(alpha = 0.85f),
                                             fontSize = 13.sp,
+                                            lineHeight = 19.sp,
                                         )
                                     }
                                 }

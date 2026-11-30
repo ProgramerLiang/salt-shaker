@@ -143,23 +143,35 @@ class AppViewModel(
             // The player state stream never completes; collecting it inline would block backend
             // probing, the start-up scan and session restore forever.
             scope.launch { collectPlayer() }
-            // Screenshot/automation hook: open the now-playing page on the first library track
-            // with a synthetic position so the flowing background and karaoke line can be captured
-            // without a real audio device.
+            // Screenshot/automation hook: open the now-playing page on a library track with a
+            // synthetic position so the flowing background and karaoke line can be captured
+            // without a real audio device. `-Dsalt.player.demoTrack=<substring>` and
+            // `-Dsalt.player.demoPositionMs=<ms>` pick the track and playhead for a screenshot.
             if (System.getProperty("salt.player.startScreen") == "nowplaying" && tracks.isNotEmpty()) {
-                // Let the player-state collector settle first, otherwise its first emission
-                // overwrites the synthetic demo state immediately.
-                delay(1_200)
-                val demo = tracks.firstOrNull { track ->
+                // Let the player-state collector deliver the restored session first, otherwise its
+                // first emission overwrites the synthetic demo state immediately.
+                var settled = 0
+                while (playerState.track == null && settled < 100) {
+                    delay(100)
+                    settled++
+                }
+                delay(400)
+                val wanted = System.getProperty("salt.player.demoTrack")?.trim()?.lowercase()?.ifBlank { null }
+                val demo = (wanted?.let { needle ->
+                    tracks.firstOrNull {
+                        it.path.lowercase().contains(needle) || it.displayTitle.lowercase().contains(needle)
+                    }
+                } ?: tracks.firstOrNull { track ->
                     val stem = track.path.substringBeforeLast('.')
                     java.nio.file.Files.isRegularFile(java.nio.file.Path.of("$stem.ttml")) ||
                         java.nio.file.Files.isRegularFile(java.nio.file.Path.of("$stem.lrc"))
-                } ?: tracks.firstOrNull()
+                }) ?: tracks.firstOrNull()
                 if (demo != null) {
+                    val demoPosition = System.getProperty("salt.player.demoPositionMs")?.toLongOrNull() ?: 26_000L
                     playerState = playerState.copy(
                         track = demo,
                         durationMs = demo.durationMs.coerceAtLeast(200_000),
-                        positionMs = 26_000,
+                        positionMs = demoPosition.coerceAtLeast(0L),
                     )
                     loadLyrics(demo)
                     nowPlayingOpen = true

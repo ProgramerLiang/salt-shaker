@@ -221,3 +221,162 @@ class FlowSettingsTest {
         assertEquals(0.5f, parsed.volume)
     }
 }
+
+/**
+ * The wipe is driven by a continuous character offset, so these tests can pin the exact geometry
+ * the renderer uses: where the highlight ends at 0 / 25 / 50 / 100 % of a line, how a wrapped line
+ * is filled line by line in reading order, and that CJK glyphs and punctuation wipe smoothly.
+ */
+class KaraokeWipeGeometryTest {
+
+    private val englishLine = LyricLine(
+        timeMs = 1_000,
+        text = "Hello brave world",
+        endMs = 2_600,
+        words = listOf(
+            LyricWord(1_000, 1_400, "Hello "),
+            LyricWord(1_400, 1_900, "brave "),
+            LyricWord(1_900, 2_600, "world"),
+        ),
+    )
+
+    private val cjkLine = LyricLine(
+        timeMs = 0,
+        text = "你总是心太软",
+        endMs = 1_800,
+        words = listOf(
+            LyricWord(0, 300, "你"),
+            LyricWord(300, 600, "总"),
+            LyricWord(600, 900, "是"),
+            LyricWord(900, 1_200, "心"),
+            LyricWord(1_200, 1_500, "太"),
+            LyricWord(1_500, 1_800, "软"),
+        ),
+    )
+
+    private val punctuatedLine = LyricLine(
+        timeMs = 0,
+        text = "Hello, brave world!",
+        endMs = 1_300,
+        words = listOf(
+            LyricWord(0, 400, "Hello"),
+            LyricWord(400, 500, ", "),
+            LyricWord(500, 900, "brave "),
+            LyricWord(900, 1_300, "world!"),
+        ),
+    )
+
+    @Test
+    fun `offset walks through the line and stops at both ends`() {
+        assertEquals(0f, KaraokeWipe.offsetAt(englishLine, 1_000), 1e-4f)
+        assertEquals(3f, KaraokeWipe.offsetAt(englishLine, 1_200), 1e-4f)
+        assertEquals(6f, KaraokeWipe.offsetAt(englishLine, 1_400), 1e-4f)
+        assertEquals(9f, KaraokeWipe.offsetAt(englishLine, 1_650), 1e-4f)
+        assertEquals(17f, KaraokeWipe.offsetAt(englishLine, 2_600), 1e-4f)
+        // Before the line starts there is nothing to wipe, and a late clock cannot overshoot.
+        assertEquals(0f, KaraokeWipe.offsetAt(englishLine, 900), 1e-4f)
+        assertEquals(17f, KaraokeWipe.offsetAt(englishLine, 99_000), 1e-4f)
+    }
+
+    @Test
+    fun `quarter milestones move the wipe monotonically`() {
+        val length = englishLine.text.length.toFloat()
+        val atQuarter = KaraokeWipe.offsetAt(englishLine, 1_000 + 400)
+        val atHalf = KaraokeWipe.offsetAt(englishLine, 1_000 + 800)
+        val atThreeQuarters = KaraokeWipe.offsetAt(englishLine, 1_000 + 1_200)
+        val atEnd = KaraokeWipe.offsetAt(englishLine, 1_000 + 1_600)
+        assertEquals(0f, KaraokeWipe.offsetAt(englishLine, 1_000), 1e-4f)
+        assertTrue(atQuarter > 0f && atQuarter < atHalf, "25% was $atQuarter, 50% $atHalf")
+        assertTrue(atHalf < atThreeQuarters, "50% was $atHalf, 75% $atThreeQuarters")
+        assertTrue(atThreeQuarters < atEnd, "75% was $atThreeQuarters, end $atEnd")
+        assertEquals(length, atEnd, 1e-4f)
+        // A sweep never rewinds: the old bug made the highlight jump back at a word boundary.
+        var previous = -1f
+        var time = 1_000L
+        while (time <= 2_600L) {
+            val offset = KaraokeWipe.offsetAt(englishLine, time)
+            assertTrue(offset >= previous - 1e-4f, "offset went backwards at $time")
+            previous = offset
+            time += 20
+        }
+    }
+
+    @Test
+    fun `plain lrc lines without word timings still wipe`() {
+        val line = LyricLine(timeMs = 1_000, text = "plain line", endMs = 3_000)
+        assertEquals(0f, KaraokeWipe.offsetAt(line, 1_000), 1e-4f)
+        // Regression: this used to be 0 for the whole line, so the active line never highlighted.
+        assertTrue(KaraokeWipe.offsetAt(line, 1_100) > 0f, "a line-level wipe must advance")
+        assertEquals(5f, KaraokeWipe.offsetAt(line, 2_000), 1e-4f)
+        assertEquals(10f, KaraokeWipe.offsetAt(line, 3_000), 1e-4f)
+        assertEquals(0f, KaraokeWipe.offsetAt(line, 500), 1e-4f)
+    }
+
+    @Test
+    fun `a cjk glyph wipes from the inside, not one glyph at a time`() {
+        assertEquals(0.5f, KaraokeWipe.offsetAt(cjkLine, 150), 1e-4f)
+        assertEquals(2.5f, KaraokeWipe.offsetAt(cjkLine, 750), 1e-4f)
+        assertEquals(6f, KaraokeWipe.offsetAt(cjkLine, 1_800), 1e-4f)
+        val slices = KaraokeWipe.wipeSlices(
+            KaraokeWipe.offsetAt(cjkLine, 750),
+            listOf(KaraokeWipe.CharSpan(0, 6)),
+        )
+        assertEquals(1, slices.size)
+        assertEquals(0f, slices[0].startChar, 1e-4f)
+        assertEquals(2.5f, slices[0].endChar, 1e-4f, "the wipe must stop inside the third glyph")
+    }
+
+    @Test
+    fun `punctuation consumes wipe distance`() {
+        // ", " is a timed word of its own, so half of it is exactly one character past "Hello".
+        assertEquals(6f, KaraokeWipe.offsetAt(punctuatedLine, 450), 1e-4f)
+        assertEquals(13f, KaraokeWipe.offsetAt(punctuatedLine, 900), 1e-4f)
+        assertEquals(19f, KaraokeWipe.offsetAt(punctuatedLine, 1_300), 1e-4f)
+        assertEquals(punctuatedLine.text.length, 19)
+    }
+
+    @Test
+    fun `slices fill visual lines in reading order and never overlap`() {
+        // Three visual lines: [0,6) [6,12) [12,17) — what a wrapped English line produces.
+        val visuals = listOf(
+            KaraokeWipe.CharSpan(0, 6),
+            KaraokeWipe.CharSpan(6, 12),
+            KaraokeWipe.CharSpan(12, 17),
+        )
+        assertTrue(KaraokeWipe.wipeSlices(0f, visuals).isEmpty(), "nothing is sung at offset 0")
+        assertEquals(
+            listOf(KaraokeWipe.LineSlice(0, 0f, 2.5f)),
+            KaraokeWipe.wipeSlices(2.5f, visuals),
+        )
+        // Exactly at the line break the first visual line is complete and the next is untouched.
+        assertEquals(
+            listOf(KaraokeWipe.LineSlice(0, 0f, 6f)),
+            KaraokeWipe.wipeSlices(6f, visuals),
+        )
+        assertEquals(
+            listOf(KaraokeWipe.LineSlice(0, 0f, 6f), KaraokeWipe.LineSlice(1, 6f, 9f)),
+            KaraokeWipe.wipeSlices(9f, visuals),
+        )
+        assertEquals(
+            listOf(
+                KaraokeWipe.LineSlice(0, 0f, 6f),
+                KaraokeWipe.LineSlice(1, 6f, 12f),
+                KaraokeWipe.LineSlice(2, 12f, 14f),
+            ),
+            KaraokeWipe.wipeSlices(14f, visuals),
+        )
+        val full = KaraokeWipe.wipeSlices(17f, visuals)
+        assertEquals(3, full.size)
+        assertEquals(KaraokeWipe.LineSlice(2, 12f, 17f), full.last())
+        // Each line's slice stays inside its own character span and moves forward.
+        var previousEnd = 0f
+        for (slice in full) {
+            val span = visuals[slice.line]
+            assertTrue(slice.startChar >= span.start, "slice starts before its line")
+            assertTrue(slice.endChar <= span.end, "slice ends after its line")
+            assertTrue(slice.endChar > slice.startChar, "empty slice for line ${slice.line}")
+            assertTrue(slice.startChar >= previousEnd - 1e-4f, "slices overlap")
+            previousEnd = slice.endChar
+        }
+    }
+}

@@ -44,6 +44,63 @@ object KaraokeWipe {
         val next = words.getOrNull(index + 1)?.timeMs
         return next ?: (word.timeMs + 200)
     }
+    /**
+     * Character span of one *visual* line after word wrap, in screen reading order.
+     * Built by the renderer from the real `TextLayoutResult`, never guessed.
+     */
+    data class CharSpan(val start: Int, val end: Int)
+
+    /** How much of one visual line is already sung: characters [startChar, endChar). */
+    data class LineSlice(val line: Int, val startChar: Float, val endChar: Float)
+
+    /**
+     * Playhead position inside [line] measured in **characters** (0 .. `line.text.length`).
+     *
+     * This is the value the renderer wipes by. Deriving it from words when the file has
+     * per-syllable timings, and from the line duration otherwise, is what makes the wipe show up
+     * for plain `.lrc` files too — the previous code returned `0f` for every line without word
+     * timings, so the active line was simply drawn in the dim colour and looked inert.
+     */
+    fun offsetAt(line: LyricLine, positionMs: Long): Float {
+        val length = line.text.length
+        if (length == 0) return 0f
+        val fallback = (fractionOfLine(line, positionMs) * length).coerceIn(0f, length.toFloat())
+        if (!line.hasWords) return fallback
+        val timedChars = line.words.sumOf { it.text.length }
+        if (timedChars == 0) return fallback
+        val slice = sliceAt(line.words, positionMs) ?: return 0f
+        val index = slice.index.coerceIn(0, line.words.lastIndex)
+        var before = 0
+        for (i in 0 until index) before += line.words[i].text.length
+        val raw = before + slice.fraction * line.words[index].text.length
+        // Word texts can omit whitespace the joined line text keeps; keep the progress
+        // proportional instead of letting the wipe stop short of the line end.
+        val scaled = if (timedChars == length) raw else raw * length / timedChars
+        return scaled.coerceIn(0f, length.toFloat())
+    }
+
+    /**
+     * Splits a continuous [offset] into the per-visual-line highlight ranges: lines above the
+     * playhead are highlighted end to end, the active line up to [offset], later lines not at all.
+     * Reading order is preserved, so a wrapped English line wipes left to right line by line.
+     */
+    fun wipeSlices(offset: Float, lines: List<CharSpan>): List<LineSlice> {
+        if (offset <= 0f || lines.isEmpty()) return emptyList()
+        val result = ArrayList<LineSlice>(lines.size)
+        for (index in lines.indices) {
+            val span = lines[index]
+            if (span.end <= span.start) continue
+            when {
+                offset >= span.end -> result += LineSlice(index, span.start.toFloat(), span.end.toFloat())
+                offset > span.start -> {
+                    result += LineSlice(index, span.start.toFloat(), offset)
+                    break
+                }
+                else -> break
+            }
+        }
+        return result
+    }
 
     /**
      * Progress across the whole line, weighted by character count *and* by the time each word
