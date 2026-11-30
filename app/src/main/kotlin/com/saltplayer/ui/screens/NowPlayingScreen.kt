@@ -73,14 +73,7 @@ fun NowPlayingScreen(vm: AppViewModel) {
     val track = state.track ?: return
     val lyrics = vm.currentLyrics
     val listState = rememberLazyListState()
-    val currentLine = if (lyrics.synced) lyrics.indexAt(state.positionMs) else -1
     var lyricsExpanded by remember { mutableStateOf(false) }
-
-    LaunchedEffect(currentLine) {
-        if (lyrics.synced && currentLine >= 0) {
-            runCatching { listState.animateScrollToItem(currentLine) }
-        }
-    }
 
     val themeAccent = SaltTheme.colors.highlight
     val palette = remember(track.id, themeAccent) {
@@ -96,6 +89,15 @@ fun NowPlayingScreen(vm: AppViewModel) {
     }
     // Frame-driven clock: the player only publishes every ~400 ms, which would make the wipe step.
     val smoothPosition by rememberSmoothPosition(state.positionMs, state.playing, state.durationMs)
+    // One lyric clock drives the current row and the karaoke wipe. The offset is applied exactly
+    // here; every consumer uses this adjusted time against unchanged word timestamps.
+    val lyricPositionMs = lyrics.effectivePositionMs(smoothPosition)
+    val currentLine = if (lyrics.synced) lyrics.indexAt(lyricPositionMs) else -1
+    LaunchedEffect(currentLine) {
+        if (lyrics.synced && currentLine >= 0) {
+            runCatching { listState.animateScrollToItem(currentLine) }
+        }
+    }
     Box(modifier = Modifier.fillMaxSize()) {
         if (vm.settings.flowBackground) {
             FlowBackground(
@@ -269,7 +271,7 @@ fun NowPlayingScreen(vm: AppViewModel) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { vm.player.seekTo(line.timeMs - lyrics.offsetMs) }
+                                        .clickable { vm.player.seekTo(lyrics.playbackPositionOf(line)) }
                                         .padding(vertical = 6.dp),
                                 ) {
                                     if (active) {
@@ -278,7 +280,7 @@ fun NowPlayingScreen(vm: AppViewModel) {
                                         // next one. The wipe is clipped per visual line, in reading order.
                                         KaraokeLine(
                                             line = line,
-                                            positionMs = smoothPosition,
+                                            positionMs = lyricPositionMs,
                                             style = androidx.compose.ui.text.TextStyle(
                                                 fontSize = 17.sp,
                                                 fontWeight = FontWeight.SemiBold,

@@ -9,6 +9,7 @@ import com.saltplayer.data.prefs.SettingsCodec
 import com.saltplayer.domain.lyrics.KaraokeWipe
 import com.saltplayer.domain.lyrics.LyricLine
 import com.saltplayer.domain.lyrics.LyricWord
+import com.saltplayer.domain.lyrics.Lyrics
 import com.saltplayer.ui.theme.Contrast
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -424,6 +425,58 @@ class KaraokeWipeGeometryTest {
         assertEquals(13f, KaraokeWipe.offsetAt(punctuatedLine, 900), 1e-4f)
         assertEquals(19f, KaraokeWipe.offsetAt(punctuatedLine, 1_300), 1e-4f)
         assertEquals(punctuatedLine.text.length, 19)
+    }
+
+    @Test
+    fun `negative zero and positive offsets select the same lyric time as the wipe`() {
+        val line = englishLine.copy(translation = "你好勇敢的世界")
+        val lyrics = Lyrics(listOf(line), synced = true)
+
+        for (offset in listOf(-500L, 0L, 500L)) {
+            val adjusted = lyrics.withOffset(offset)
+            val start = line.timeMs - offset
+            val firstWordEnd = line.words[0].endMs - offset
+            val secondWordEnd = line.words[1].endMs - offset
+            val end = line.endMs - offset
+
+            assertEquals(0, adjusted.indexAt(start), "offset $offset must activate the line at its shifted start")
+            assertEquals(0f, KaraokeWipe.offsetAt(line, adjusted.effectivePositionMs(start)), 1e-4f)
+
+            val atFirstWordEnd = KaraokeWipe.offsetAt(line, adjusted.effectivePositionMs(firstWordEnd))
+            val atSecondWordEnd = KaraokeWipe.offsetAt(line, adjusted.effectivePositionMs(secondWordEnd))
+            val atEnd = KaraokeWipe.offsetAt(line, adjusted.effectivePositionMs(end))
+            assertTrue(atFirstWordEnd > 0f, "offset $offset: the first word did not wipe")
+            assertTrue(atSecondWordEnd > atFirstWordEnd, "offset $offset: wipe stalled after the first word")
+            assertTrue(atEnd > atSecondWordEnd, "offset $offset: wipe stalled after the second word")
+            assertEquals(line.text.length.toFloat(), atEnd, 1e-4f)
+
+            var previous = -1f
+            var rawPosition = start
+            while (rawPosition <= end) {
+                val wipe = KaraokeWipe.offsetAt(line, adjusted.effectivePositionMs(rawPosition))
+                assertTrue(wipe >= previous - 1e-4f, "offset $offset: wipe rewound at raw $rawPosition")
+                // The same adjusted time owns the same line; the UI must consume exactly this clock.
+                assertEquals(0, adjusted.indexAt(rawPosition), "offset $offset lost the line at raw $rawPosition")
+                previous = wipe
+                rawPosition += 25
+            }
+        }
+    }
+
+    @Test
+    fun `line-level fallback follows the offset without double applying it`() {
+        val line = LyricLine(timeMs = 1_000, text = "plain line", endMs = 3_000)
+        val lyrics = Lyrics(listOf(line), synced = true)
+        for (offset in listOf(-500L, 0L, 500L)) {
+            val adjusted = lyrics.withOffset(offset)
+            val start = 1_000L - offset
+            val middle = 2_000L - offset
+            val end = 3_000L - offset
+            assertEquals(0f, KaraokeWipe.offsetAt(line, adjusted.effectivePositionMs(start)), 1e-4f)
+            assertEquals(5f, KaraokeWipe.offsetAt(line, adjusted.effectivePositionMs(middle)), 1e-4f)
+            assertEquals(10f, KaraokeWipe.offsetAt(line, adjusted.effectivePositionMs(end)), 1e-4f)
+            assertEquals(start, adjusted.playbackPositionOf(line))
+        }
     }
 
     @Test

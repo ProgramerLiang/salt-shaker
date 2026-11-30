@@ -72,7 +72,7 @@ data class Lyrics(
     /** Index of the line active at [positionMs]; -1 before the first line. */
     fun indexAt(positionMs: Long): Int {
         if (lines.isEmpty()) return -1
-        val target = positionMs + offsetMs
+        val target = effectivePositionMs(positionMs)
         var low = 0
         var high = lines.lastIndex
         var result = -1
@@ -87,6 +87,17 @@ data class Lyrics(
         }
         return result
     }
+
+    /**
+     * The one lyric clock consumed by line selection, karaoke progress and seeking.
+     *
+     * The offset is applied here exactly once: callers pass a raw playback position and every
+     * lyric consumer uses the returned time on the unchanged word/line timestamps.
+     */
+    fun effectivePositionMs(positionMs: Long): Long = positionMs + offsetMs
+
+    /** Raw playback position at which [line] starts after applying the saved offset. */
+    fun playbackPositionOf(line: LyricLine): Long = line.timeMs - offsetMs
 
     fun lineAt(positionMs: Long): LyricLine? = lines.getOrNull(indexAt(positionMs))
 
